@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import './App.css'
 import DitherBody from './components/ditherbody.jsx'
 import { GlassButton, GlassProvider } from '@glass-hq/liquid-glass/react'
@@ -14,30 +14,15 @@ const PLAYBACK_IDS = [
 ]
 
 const TELEGRAM_URL = 'https://t.me/muaj_karim'
-const DISCORD_HANDLE = '@muajkarim'
+const DISCORD_URL = 'https://discord.com/users/1009268607773069377'
 const X_URL = 'https://li.mattr.art/x'
 const INSTAGRAM_URL = 'https://li.mattr.art/insta'
-const EMAIL_URL = 'mailto:hello@mattr.art'
+const EMAIL_URL = 'mailto:muajkarim@outlook.com'
 
 function App() {
   const [ctaHover, setCtaHover] = useState(false)
-  const [discordCopied, setDiscordCopied] = useState(false)
-  const copyTimer = useRef(0)
   const spotlightOn = () => setCtaHover(true)
   const spotlightOff = () => setCtaHover(false)
-
-  useEffect(() => () => window.clearTimeout(copyTimer.current), [])
-
-  const copyDiscord = async () => {
-    try {
-      await navigator.clipboard.writeText(DISCORD_HANDLE)
-      setDiscordCopied(true)
-      window.clearTimeout(copyTimer.current)
-      copyTimer.current = window.setTimeout(() => setDiscordCopied(false), 1800)
-    } catch {
-      window.prompt('Copy Discord handle:', DISCORD_HANDLE)
-    }
-  }
 
   return (
     <GlassProvider material="regular" appearance="dark">
@@ -55,11 +40,9 @@ function App() {
               <GlassButton
                 render={
                   <a
-                    href={TELEGRAM_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label="Message @muaj_karim on Telegram"
-                    title="Telegram: @muaj_karim"
+                    href={EMAIL_URL}
+                    aria-label="Email muajkarim@outlook.com"
+                    title="Email: muajkarim@outlook.com"
                     onMouseEnter={spotlightOn}
                     onMouseLeave={spotlightOff}
                     onFocus={spotlightOn}
@@ -92,15 +75,20 @@ function App() {
                     Telegram
                   </GlassButton>
                   <GlassButton
-                    type="button"
-                    onClick={copyDiscord}
-                    aria-label={`Copy Discord handle ${DISCORD_HANDLE}`}
-                    title={`Copy Discord handle ${DISCORD_HANDLE}`}
+                    render={
+                      <a
+                        href={DISCORD_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label="Discord: @muajkarim"
+                        title="Discord: @muajkarim"
+                      />
+                    }
                     className="pill-glass pill-pink"
                     radius="capsule"
                     tint="rgba(250, 190, 255, 0.84)"
                   >
-                    {discordCopied ? `Copied ${DISCORD_HANDLE}` : `Discord ${DISCORD_HANDLE}`}
+                    Discord @muajkarim
                   </GlassButton>
                 </div>
                 <div className="flex flex-row gap-1.5 justify-end items-center">
@@ -114,19 +102,11 @@ function App() {
                   </GlassButton>
                   <GlassButton
                     render={<a href={INSTAGRAM_URL} target="_blank" rel="noopener noreferrer" />}
-                    className="pill-glass pill-blue"
-                    radius="capsule"
-                    tint="rgba(43, 117, 255, 0.74)"
-                  >
-                    Instagram
-                  </GlassButton>
-                  <GlassButton
-                    render={<a href={EMAIL_URL} />}
                     className="pill-glass pill-pink"
                     radius="capsule"
                     tint="rgba(250, 190, 255, 0.84)"
                   >
-                    Email
+                    Instagram
                   </GlassButton>
                 </div>
               </div>
