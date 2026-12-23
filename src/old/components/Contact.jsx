@@ -1,5 +1,3 @@
-const telegramUsername = 'muaj_karim'
-
 export default function Contact() {
   return (
     <section id="contact" className="border-b border-[var(--border-color)]">
