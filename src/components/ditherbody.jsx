@@ -1,163 +1,187 @@
-import { useRef, useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 
+const DEFAULT_PALETTE = ['#FABEFF', '#0b0b0f', '#2B75FF']
+
+const BAYER_4 = [
+  0, 8, 2, 12,
+  12, 4, 14, 6,
+  3, 11, 1, 9,
+  15, 7, 13, 5,
+]
+
+const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v)
+
+/**
+ * Full-screen animated Bayer-dither field.
+ * Renders into a tiny backing canvas and lets CSS scale it up with hard pixels,
+ * so the whole effect costs a few hundred thousand cell writes per frame.
+ */
 const DitherBody = ({
-  palette = ['#2B75FF', '#FABEFF', '#ffffff'],
+  palette = DEFAULT_PALETTE,
   speed = 0.3,
   cellSize = 2,
-  waveCount = 1.5,
-  ditherDensity = 0.6,
+  dimmed = false,
   className = '',
+  style,
 }) => {
   const canvasRef = useRef(null)
-  const stateRef = useRef({ mouse: { x: 0.5, y: 0.5 }, time: 0 })
+  const speedRef = useRef(speed)
+
+  useEffect(() => {
+    speedRef.current = speed
+  }, [speed])
 
   useEffect(() => {
     const canvas = canvasRef.current
-    const ctx = canvas.getContext('2d')
-    let rafId
+    if (!canvas) return
+    const ctx = canvas.getContext('2d', { alpha: false })
+    if (!ctx) return
 
-    const parsedColors = palette.map(hex => [
+    const colors = palette.map((hex) => [
       parseInt(hex.slice(1, 3), 16),
       parseInt(hex.slice(3, 5), 16),
       parseInt(hex.slice(5, 7), 16),
     ])
+    const nColors = colors.length
 
-    const bayer4 = [
-      [0, 8, 2, 12],
-      [12, 4, 14, 6],
-      [3, 11, 1, 9],
-      [15, 7, 13, 5],
-    ]
+    const state = { mx: 0.5, my: 0.42, time: 0 }
+    const reduceMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+    let cols = 0
+    let rows = 0
+    let image = null
+    let data = null
+    let rafId = 0
+    let lastDraw = 0
+    let lastStamp = 0
 
     const resize = () => {
-      canvas.style.width = window.innerWidth + 'px'
-      canvas.style.height = window.innerHeight + 'px'
-    }
-    resize()
-    window.addEventListener('resize', resize)
-
-    const draw = () => {
-      const state = stateRef.current
-      state.time += speed * 0.016
-
       const W = window.innerWidth
       const H = window.innerHeight
-      const dpr = window.devicePixelRatio || 1
       const cs = Math.max(1, cellSize)
-      const cols = Math.ceil(W / cs)
-      const rows = Math.ceil(H / cs)
+      const nextCols = Math.ceil(W / cs)
+      const nextRows = Math.ceil(H / cs)
+      if (nextCols === cols && nextRows === rows) return false
+      cols = nextCols
+      rows = nextRows
+      canvas.width = cols
+      canvas.height = rows
+      image = ctx.createImageData(cols, rows)
+      data = image.data
+      return true
+    }
 
-      canvas.width = W * dpr
-      canvas.height = H * dpr
-
-      const smallCanvas = document.createElement('canvas')
-      smallCanvas.width = cols
-      smallCanvas.height = rows
-      const sCtx = smallCanvas.getContext('2d')
-      const imageData = sCtx.createImageData(cols, rows)
-      const data = imageData.data
-
-      const { x: mx, y: my } = state.mouse
-      const nColors = parsedColors.length
+    const paint = () => {
+      if (!data) return
+      const { mx, my, time } = state
+      const invCols = 1 / cols
+      const invRows = 1 / rows
+      const aspect = Math.min(2.4, Math.max(1, cols / rows))
+      const lastColor = nColors - 1
 
       for (let row = 0; row < rows; row++) {
-        for (let col = 0; col < cols; col++) {
-          const nx = col / cols
-          const ny = row / rows
+        const ny = (row + 0.5) * invRows
+        const rowBase = row * cols
+        const bayerRow = (row & 3) * 4
+        const dy = ny - my
 
-          let value = 0
-          for (let w = 0; w < waveCount; w++) {
-            const freq = 0.002 + w * 0.001
-            const amp = 0.12 - w * 0.02
-            const phase = w * 2.1
-            const dx = nx - mx
-            const dy = ny - my
-            const dist = Math.sqrt(dx * dx + dy * dy)
-            value += Math.sin(
-              nx * 1200 * freq +
-                ny * 900 * freq +
-                dist * 600 * freq +
-                state.time +
-                phase
-            ) * amp
+        for (let col = 0; col < cols; col++) {
+          const nx = (col + 0.5) * invCols
+          const dx = (nx - mx) * aspect
+          const dist = Math.sqrt(dx * dx + dy * dy)
+
+          const wave =
+            Math.sin(nx * 5.2 + ny * 3.4 + Math.sin(ny * 4.2 - time * 0.75) * 1.45 + time) * 0.52 +
+            Math.sin(nx * 2.25 - ny * 5.4 - time * 0.55 + Math.sin(nx * 3.6 + time * 0.45) * 1.25) * 0.34 +
+            Math.sin(dist * 15 - time * 2.4) * 0.42 * Math.exp(-dist * 4.2)
+
+          let u = clamp01(wave * 0.5 + 0.5)
+          u = clamp01((u - 0.5) * 1.3 + 0.5)
+
+          // A pinch of hash noise keeps the dithered edges from looking like a grid.
+          const hash = Math.sin(col * 127.1 + row * 311.7) * 43758.5453
+          u = clamp01(u + (hash - Math.floor(hash) - 0.5) * 0.055)
+
+          const scaled = u * lastColor
+          let idx = Math.floor(scaled)
+          let colorIndex
+          if (idx >= lastColor) {
+            colorIndex = lastColor
+          } else {
+            const frac = scaled - idx
+            const threshold = 0.5 + (BAYER_4[bayerRow + (col & 3)] / 16 - 0.5) * 0.94
+            colorIndex = frac > threshold ? idx + 1 : idx
           }
 
-          const totalAmp = 0.1 * waveCount
-          value = (value / totalAmp) * 0.5 + 0.5
-          value = Math.max(0, Math.min(1, value))
-
-          const h = Math.sin(col * 127.1 + row * 311.7) * 43758.5453
-          const noise = h - Math.floor(h)
-          value += (noise - 0.5) * ditherDensity * 0.18
-
-          const scaled = value * (nColors - 1)
-          const idx = Math.floor(scaled)
-          const frac = scaled - idx
-          const bx = col % 4
-          const by = row % 4
-          const threshold = 0.5 + (bayer4[by][bx] / 16 - 0.5) * ditherDensity
-          const ci =
-            frac > threshold
-              ? Math.min(idx + 1, nColors - 1)
-              : Math.max(idx, 0)
-
-          const [r, g, b] = parsedColors[ci]
-          const pi = (row * cols + col) * 4
-          data[pi] = r
-          data[pi + 1] = g
-          data[pi + 2] = b
+          const rgb = colors[colorIndex]
+          const pi = (rowBase + col) * 4
+          data[pi] = rgb[0]
+          data[pi + 1] = rgb[1]
+          data[pi + 2] = rgb[2]
           data[pi + 3] = 255
         }
       }
 
-      sCtx.putImageData(imageData, 0, 0)
-      ctx.imageSmoothingEnabled = false
-      ctx.drawImage(smallCanvas, 0, 0, canvas.width, canvas.height)
+      ctx.putImageData(image, 0, 0)
+    }
 
-      rafId = requestAnimationFrame(draw)
+    const frame = (now) => {
+      rafId = requestAnimationFrame(frame)
+      // 30fps is plenty for a slow-moving field and halves the battery cost.
+      if (now - lastDraw < 1000 / 30) return
+      const dt = lastStamp ? Math.min(0.1, (now - lastStamp) / 1000) : 0.033
+      lastDraw = now
+      lastStamp = now
+      state.time += speedRef.current * dt * 0.96
+      paint()
+    }
+
+    const boot = () => {
+      if (resize()) {
+        lastStamp = 0
+        paint()
+      }
     }
 
     const onMouse = (e) => {
-      stateRef.current.mouse = {
-        x: e.clientX / window.innerWidth,
-        y: e.clientY / window.innerHeight,
-      }
+      state.mx = e.clientX / window.innerWidth
+      state.my = e.clientY / window.innerHeight
     }
     const onTouch = (e) => {
-      if (e.touches[0]) {
-        stateRef.current.mouse = {
-          x: e.touches[0].clientX / window.innerWidth,
-          y: e.touches[0].clientY / window.innerHeight,
-        }
-      }
+      const touch = e.touches[0]
+      if (!touch) return
+      state.mx = touch.clientX / window.innerWidth
+      state.my = touch.clientY / window.innerHeight
+    }
+    const onResize = () => {
+      if (resize()) paint()
     }
 
-    window.addEventListener('mousemove', onMouse)
-    window.addEventListener('touchmove', onTouch)
-    draw()
+    boot()
+    window.addEventListener('resize', onResize)
+    window.addEventListener('mousemove', onMouse, { passive: true })
+    window.addEventListener('touchmove', onTouch, { passive: true })
+
+    if (!reduceMotion) {
+      rafId = requestAnimationFrame(frame)
+    }
 
     return () => {
       cancelAnimationFrame(rafId)
-      window.removeEventListener('resize', resize)
+      window.removeEventListener('resize', onResize)
       window.removeEventListener('mousemove', onMouse)
       window.removeEventListener('touchmove', onTouch)
     }
-  }, [palette, speed, cellSize, waveCount, ditherDensity])
+  }, [palette, cellSize])
 
   return (
     <canvas
       ref={canvasRef}
-      className={className}
-      style={{
-        position: 'fixed',
-        top: 0,
-        left: 0,
-        width: '100vw',
-        height: '100vh',
-        zIndex: -1,
-        pointerEvents: 'none',
-        display: 'block',
-      }}
+      aria-hidden="true"
+      className={`dither-canvas ${dimmed ? 'is-dimmed' : ''} ${className}`}
+      style={style}
     />
   )
 }
